@@ -8,11 +8,8 @@
 #import <unistd.h>
 
 /* ===== عدّل الأسماء هنا فقط بعد Il2CppDumper ===== */
-#define IMG_GAME      "Assembly-CSharp.dll"
-#define IMG_UNITY     "UnityEngine.CoreModule.dll"
-#define CLS_TIME      "Time"
-#define FLD_TIMESCALE "timeScale"
-#define CLS_CAMERA    "Camera"
+#define IMG_GAME   "Assembly-CSharp.dll"
+#define IMG_UNITY  "UnityEngine.CoreModule.dll"
 
 /* أنواع il2cpp */
 #define T_VOID 0x01
@@ -22,7 +19,7 @@
 #define T_CLS  0x12
 #define FLAG_STATIC 0x0010
 
-typedef void *BNGDomain, *BNGAssembly, *BNGImage, *BNGClass, *BNGMethod, *BNGField, *BNGType;
+typedef void *BNGDomain, *BNGAssembly, *BNGImage, *BNGClass, *BNGMethod, *BNGType;
 
 typedef BNGDomain (*fn_domain_get)(void);
 typedef void      *(*fn_thread_attach)(BNGDomain);
@@ -40,8 +37,6 @@ typedef const void *(*fn_method_param)(BNGMethod, uint32_t);
 typedef const void *(*fn_method_return)(BNGMethod);
 typedef uint32_t  (*fn_method_flags)(BNGMethod, uint32_t *);
 typedef int       (*fn_type_type)(const void *);
-typedef BNGField  (*fn_class_field)(BNGClass, const char *);
-typedef void      (*fn_field_static_set)(BNGField, void *);
 typedef BNGType   (*fn_class_type)(BNGClass);
 typedef void      *(*fn_type_object)(const void *);
 
@@ -62,8 +57,6 @@ typedef struct {
     fn_method_return method_return;
     fn_method_flags method_flags;
     fn_type_type type_type;
-    fn_class_field class_field;
-    fn_field_static_set field_static_set;
     fn_class_type class_type;
     fn_type_object type_object;
 } BNGIL;
@@ -71,6 +64,7 @@ typedef struct {
 static BNGIL gIL;
 void *gUnity;
 static BOOL gAttached;
+static BOOL gHooksReady;
 
 BOOL gGod, gInfAmmo, gNoRecoil, gNoSpread, gInfBuild;
 BOOL gSpeedOn, gFovOn, gEspOn;
@@ -78,9 +72,8 @@ float gSpeed = 2.0f, gFov = 100.0f;
 
 static NSMutableArray<NSString *> *gDiag;
 static NSString *gLogPath;
-static BNGField gTimeScale;
 
-static void *gCamMain, *gCamSetFov, *gCamGetFov;
+static void *gCamMain, *gCamSetFov, *gCamGetFov, *gSetTimeScale;
 static float gFovBase = 60.0f;
 static BOOL  gFovCaptured;
 
@@ -185,32 +178,49 @@ static void bng_resolve_symbols(void) {
     SYM(method_return, "il2cpp_method_get_return_type");
     SYM(method_flags, "il2cpp_method_get_flags");
     SYM(type_type, "il2cpp_type_get_type");
-    SYM(class_field, "il2cpp_class_get_field_from_name");
-    SYM(field_static_set, "il2cpp_field_static_set_value");
     SYM(class_type, "il2cpp_class_get_type");
     SYM(type_object, "il2cpp_type_get_object");
 #undef SYM
 }
 
-static BOOL bng_boot(void) {
-    bng_resolve_symbols();
-    if (!gIL.domain_get || !gIL.class_methods || !gIL.method_param_count) return NO;
+/* كل شرط لازم للهوك */
+static BOOL bng_can_hook(void) {
+    return gIL.domain_get && gIL.domain_assemblies && gIL.assembly_image &&
+           gIL.image_name && gIL.image_class_count && gIL.image_class &&
+           gIL.class_name && gIL.class_methods && gIL.method_name &&
+           gIL.method_param_count && gIL.method_param && gIL.method_return &&
+           gIL.method_flags && gIL.type_type;
+}
+
+static BNGDomain bng_domain(void) {
+    if (!gIL.domain_get) return NULL;
     BNGDomain d = gIL.domain_get();
-    if (!d) return NO;
+    if (!d) return NULL;
     if (gIL.thread_attach && !gAttached) { gIL.thread_attach(d); gAttached = YES; }
-    if (!gIL.domain_assemblies) return NO;
+    return d;
+}
+
+static BOOL bng_image_loaded(const char *want) {
+    BNGDomain d = bng_domain();
+    if (!d || !gIL.domain_assemblies) return NO;
     size_t n = 0;
-    gIL.domain_assemblies(d, &n);
-    return n > 0;
+    const BNGAssembly *a = gIL.domain_assemblies(d, &n);
+    if (!a) return NO;
+    if (n > 8192) n = 8192;
+    for (size_t i = 0; i < n; i++) {
+        BNGImage img = gIL.assembly_image(a[i]);
+        if (!img) continue;
+        const char *in = gIL.image_name ? gIL.image_name(img) : NULL;
+        if (in && strcmp(in, want) == 0) return YES;
+    }
+    return NO;
 }
 
 /* ---------------- search ---------------- */
 
 static BNGClass bng_find_class(const char *image, const char *cls) {
-    if (!gIL.domain_get || !gIL.domain_assemblies || !gIL.class_name) return NULL;
-    BNGDomain d = gIL.domain_get();
-    if (!d) return NULL;
-    if (gIL.thread_attach) gIL.thread_attach(d);
+    BNGDomain d = bng_domain();
+    if (!d || !gIL.class_name) return NULL;
 
     size_t n = 0;
     const BNGAssembly *a = gIL.domain_assemblies(d, &n);
@@ -224,7 +234,7 @@ static BNGClass bng_find_class(const char *image, const char *cls) {
         if (image && in && strcmp(in, image) != 0) continue;
 
         size_t cc = gIL.image_class_count(img);
-        if (cc > 500000) cc = 500000;
+        if (cc > 400000) cc = 400000;
         for (size_t c = 0; c < cc; c++) {
             BNGClass k = gIL.image_class(img, c);
             if (!k) continue;
@@ -241,11 +251,11 @@ static BNGMethod bng_find_method(const char *image, const char *cls, const char 
     if (!root) return NULL;
 
     int depth = 0;
-    for (BNGClass k = root; k && depth < 32; k = gIL.class_parent ? gIL.class_parent(k) : NULL, depth++) {
+    for (BNGClass k = root; k && depth < 24; k = gIL.class_parent ? gIL.class_parent(k) : NULL, depth++) {
         void *it = NULL;
         BNGMethod m;
         int guard = 0;
-        while ((m = gIL.class_methods(k, &it)) && guard++ < 30000) {
+        while ((m = gIL.class_methods(k, &it)) && guard++ < 20000) {
             const char *mn = gIL.method_name ? gIL.method_name(m) : NULL;
             if (!mn || strcmp(mn, mth) != 0) continue;
             if ((int)gIL.method_param_count(m) != argc) continue;
@@ -255,11 +265,11 @@ static BNGMethod bng_find_method(const char *image, const char *cls, const char 
                 gIL.method_flags(m, &f);
                 if (f & FLAG_STATIC) continue;
             }
-            if (needVoid && gIL.method_return && gIL.type_type) {
+            if (needVoid) {
                 const void *rt = gIL.method_return(m);
                 if (!rt || gIL.type_type(rt) != T_VOID) continue;
             }
-            if (t0 > 0 && gIL.method_param && gIL.type_type) {
+            if (t0 > 0) {
                 const void *p0 = gIL.method_param(m, 0);
                 if (!p0 || gIL.type_type(p0) != t0) continue;
             }
@@ -282,6 +292,7 @@ static BOOL bng_install(NSString *label, const char *cls, const char *mth,
         *slot = repl;
         if (orig) *orig = old;
         bng_diag(label, YES);
+        usleep(80000);
         return YES;
     } @catch (NSException *e) {
         bng_diag(label, NO);
@@ -309,28 +320,28 @@ static void h_res(void *s, int a) { if (gInfBuild) a = 0; if (o_res) o_res(s, a)
 /* ---------------- install ---------------- */
 
 static void bng_install_hooks(void) {
-    bng_install(@"God (Player.TakeDamage)",        "Player",           "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
-    bng_install(@"God (PlayerHealth.TakeDamage)",  "PlayerHealth",     "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
-    bng_install(@"God (Health.TakeDamage)",        "Health",           "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
-    bng_install(@"Ammo (Weapon.ConsumeAmmo)",      "Weapon",           "ConsumeAmmo",     1, T_I4, (void *)h_ammo, (void **)&o_ammo);
-    bng_install(@"Ammo (WeaponController)",        "WeaponController", "ConsumeAmmo",     1, T_I4, (void *)h_ammo, (void **)&o_ammo);
-    bng_install(@"Recoil (Weapon.AddRecoil)",      "Weapon",           "AddRecoil",       1, T_R4, (void *)h_rec,  (void **)&o_rec);
-    bng_install(@"Spread (Weapon.AddSpread)",      "Weapon",           "AddSpread",       1, T_R4, (void *)h_spr,  (void **)&o_spr);
-    bng_install(@"Build (BuildSystem)",            "BuildSystem",      "ConsumeResource", 1, T_I4, (void *)h_res,  (void **)&o_res);
-    bng_install(@"Build (Builder)",                "Builder",          "ConsumeResource", 1, T_I4, (void *)h_res,  (void **)&o_res);
+    bng_install(@"God (Player.TakeDamage)",       "Player",           "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
+    bng_install(@"God (PlayerHealth.TakeDamage)", "PlayerHealth",     "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
+    bng_install(@"God (Health.TakeDamage)",       "Health",           "TakeDamage",      1, T_R4, (void *)h_dmg,  (void **)&o_dmg);
+    bng_install(@"Ammo (Weapon.ConsumeAmmo)",     "Weapon",           "ConsumeAmmo",     1, T_I4, (void *)h_ammo, (void **)&o_ammo);
+    bng_install(@"Ammo (WeaponController)",       "WeaponController", "ConsumeAmmo",     1, T_I4, (void *)h_ammo, (void **)&o_ammo);
+    bng_install(@"Recoil (Weapon.AddRecoil)",     "Weapon",           "AddRecoil",       1, T_R4, (void *)h_rec,  (void **)&o_rec);
+    bng_install(@"Spread (Weapon.AddSpread)",     "Weapon",           "AddSpread",       1, T_R4, (void *)h_spr,  (void **)&o_spr);
+    bng_install(@"Build (BuildSystem)",           "BuildSystem",      "ConsumeResource", 1, T_I4, (void *)h_res,  (void **)&o_res);
+    bng_install(@"Build (Builder)",               "Builder",          "ConsumeResource", 1, T_I4, (void *)h_res,  (void **)&o_res);
 }
 
 static void bng_install_misc(void) {
-    BNGClass tk = bng_find_class(IMG_UNITY, CLS_TIME);
-    if (tk && gIL.class_field) gTimeScale = gIL.class_field(tk, FLD_TIMESCALE);
-    bng_diag(@"Speed (Time.timeScale)", gTimeScale != NULL);
+    gSetTimeScale = (void *)bng_find_method(IMG_UNITY, "Time", "set_timeScale",
+                                            1, T_R4, NO, NO);
+    bng_diag(@"Speed (Time.set_timeScale)", gSetTimeScale != NULL);
 
-    BNGClass ck = bng_find_class(IMG_UNITY, CLS_CAMERA);
+    BNGClass ck = bng_find_class(IMG_UNITY, "Camera");
     if (ck && gIL.class_methods) {
         void *it = NULL;
         BNGMethod m;
         int guard = 0;
-        while ((m = gIL.class_methods(ck, &it)) && guard++ < 5000) {
+        while ((m = gIL.class_methods(ck, &it)) && guard++ < 4000) {
             const char *mn = gIL.method_name ? gIL.method_name(m) : NULL;
             if (!mn) continue;
             if (!gCamMain   && strcmp(mn, "get_main") == 0)        { gCamMain = m;   continue; }
@@ -362,13 +373,14 @@ static void bng_install_misc(void) {
 static void bng_install_all(void) {
     @try { bng_install_hooks(); } @catch (NSException *e) { }
     @try { bng_install_misc();  } @catch (NSException *e) { }
+    gHooksReady = YES;
     bng_log(@"pass: %d/%d", BNGDiagOK(), BNGDiagTotal());
 }
 
 /* ---------------- features ---------------- */
 
 void *BNGCam(void) {
-    if (!gCamMain) return NULL;
+    if (!gHooksReady || !gCamMain) return NULL;
     void *c = ((void *(*)(void))gCamMain)();
     if (c && !gFovCaptured && gCamGetFov) {
         gFovBase = ((float (*)(void *))gCamGetFov)(c);
@@ -378,13 +390,13 @@ void *BNGCam(void) {
 }
 
 void BNGApplySpeed(void) {
-    if (!gTimeScale || !gIL.field_static_set) return;
+    if (!gHooksReady || !gSetTimeScale) return;
     float v = gSpeedOn ? gSpeed : 1.0f;
-    gIL.field_static_set(gTimeScale, &v);
+    ((void (*)(float))gSetTimeScale)(v);
 }
 
 void BNGApplyFov(void) {
-    if (!gCamSetFov) return;
+    if (!gHooksReady || !gCamSetFov) return;
     void *c = BNGCam();
     if (!c) return;
     float v = gFovOn ? gFov : gFovBase;
@@ -406,20 +418,34 @@ static void bng_timers(void) {
 
 void BNGCoreStart(void) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        bng_resolve_symbols();
+
+        if (!bng_can_hook()) {
+            bng_diag(@"il2cpp symbols", NO);
+            bng_log(@"missing il2cpp exports - UI only");
+            return;
+        }
+        bng_diag(@"il2cpp symbols", YES);
+
         for (int i = 0; i < 40; i++) {
             @autoreleasepool {
                 @try {
-                    if (bng_boot()) {
-                        bng_install_all();
-                        bng_timers();
-                        return;
-                    }
-                } @catch (NSException *e) {
-                    bng_log(@"boot: %@", e.reason);
-                }
+                    if (bng_domain() && bng_image_loaded(IMG_GAME)) break;
+                } @catch (NSException *e) { }
             }
-            usleep(1500000);
+            usleep(1000000);
         }
-        bng_log(@"gave up");
+
+        if (!bng_image_loaded(IMG_GAME)) {
+            bng_diag(@"Assembly-CSharp loaded", NO);
+            return;
+        }
+        bng_diag(@"Assembly-CSharp loaded", YES);
+
+        sleep(2);
+        @autoreleasepool {
+            @try { bng_install_all(); } @catch (NSException *e) { bng_log(@"install: %@", e.reason); }
+        }
+        bng_timers();
     });
 }
