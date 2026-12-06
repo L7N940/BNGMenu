@@ -1,50 +1,31 @@
-
-name: BNGMenu iOS Build
+name: BNGMenu Build
 
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
+    paths: ["Sources/**"]
 
 jobs:
   build:
     runs-on: macos-latest
-
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Check Apple build tools
-        run: |
-          set -euo pipefail
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Compile iOS arm64 library
+      - name: Build dylib
         run: |
           set -euo pipefail
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
-
-          xcrun --sdk iphoneos clang \
-            -arch arm64 \
-            -isysroot "$SDK" \
-            -miphoneos-version-min=15.0 \
-            -dynamiclib \
-            -fobjc-arc \
-            -framework Foundation \
-            -framework UIKit \
-            -install_name @rpath/BNGMenu.dylib \
+          xcrun --sdk iphoneos clang -arch arm64 -isysroot "$SDK" \
+            -miphoneos-version-min=15.0 -dynamiclib -fobjc-arc -O2 \
+            -framework Foundation -framework UIKit -framework CoreGraphics \
+            -install_name @executable_path/Frameworks/BNGMenu.dylib \
             -Wl,-undefined,dynamic_lookup \
-            Sources/BNGMenu.m \
+            Sources/BNGCore.m Sources/BNGEsp.m Sources/BNGMenu.m \
             -o BNGMenu.dylib
-
           file BNGMenu.dylib
-          xcrun --sdk iphoneos otool -hv BNGMenu.dylib
 
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: BNGMenu-dylib
           path: BNGMenu.dylib
