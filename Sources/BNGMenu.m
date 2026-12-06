@@ -211,19 +211,19 @@ static NSArray<NSString *> *BNGFeatures(NSString *cat) {
 }
 
 - (BOOL)isOn:(NSString *)f {
-    if ([f isEqualToString:@"God Mode"])      return gGod;
-    if ([f isEqualToString:@"Infinite Ammo"]) return gInfAmmo;
-    if ([f isEqualToString:@"No Recoil"])     return gNoRecoil;
-    if ([f isEqualToString:@"No Spread"])     return gNoSpread;
-    if ([f isEqualToString:@"Speed Hack"])    return gSpeedOn;
-    if ([f isEqualToString:@"Infinite Build"])return gInfBuild;
-    if ([f isEqualToString:@"FOV Changer"])   return gFovOn;
-    if ([f isEqualToString:@"ESP Boxes"])     return gEspOn;
+    if ([f isEqualToString:@"God Mode"])       return gGod;
+    if ([f isEqualToString:@"Infinite Ammo"])  return gInfAmmo;
+    if ([f isEqualToString:@"No Recoil"])      return gNoRecoil;
+    if ([f isEqualToString:@"No Spread"])      return gNoSpread;
+    if ([f isEqualToString:@"Speed Hack"])     return gSpeedOn;
+    if ([f isEqualToString:@"Infinite Build"]) return gInfBuild;
+    if ([f isEqualToString:@"FOV Changer"])    return gFovOn;
+    if ([f isEqualToString:@"ESP Boxes"])      return gEspOn;
     return NO;
 }
 
 - (void)setOn:(BOOL)on for:(NSString *)f {
-    if ([f isEqualToString:@"God Mode"])       gGod = on;
+    if ([f isEqualToString:@"God Mode"])            gGod = on;
     else if ([f isEqualToString:@"Infinite Ammo"])  gInfAmmo = on;
     else if ([f isEqualToString:@"No Recoil"])      gNoRecoil = on;
     else if ([f isEqualToString:@"No Spread"])      gNoSpread = on;
@@ -323,39 +323,50 @@ static NSArray<NSString *> *BNGFeatures(NSString *cat) {
 
 static BNGWindow *gWin;
 static BNGMenuVC *gVC;
+static BOOL gInstalled;
 
 static void bng_ui_install(void) {
+    if (gInstalled) return;
     @try {
-        if (gWin) return;
-        gWin = [[BNGWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-        gWin.windowLevel = UIWindowLevelAlert + 1;
+        UIWindow *host = [UIApplication sharedApplication].delegate.window;
+        if (!host) host = UIApplication.sharedApplication.windows.firstObject;
+        CGRect f = host ? host.bounds : UIScreen.mainScreen.bounds;
+        if (f.size.width < 1) f = UIScreen.mainScreen.bounds;
+
+        gWin = [[BNGWindow alloc] initWithFrame:f];
+        gWin.windowLevel = UIWindowLevelNormal + 10;
         gWin.backgroundColor = UIColor.clearColor;
-        gVC = [[BNGMenuVC alloc] init];
-        gWin.rootViewController = gVC;
+        gWin.rootViewController = [[BNGMenuVC alloc] init];
         gWin.hidden = NO;
-        [gWin makeKeyAndVisible];
-    } @catch (NSException *e) { }
+        gInstalled = YES;
+        NSLog(@"[BNG] ui ok %@", NSStringFromCGRect(f));
+    } @catch (NSException *e) {
+        NSLog(@"[BNG] ui fail %@", e.reason);
+    }
+}
+
+static void bng_go(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        bng_ui_install();
+        BNGCoreStart();
+    });
 }
 
 __attribute__((constructor))
 static void bng_entry(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        static dispatch_once_t once;
-
-        void (^go)(void) = ^{
-            dispatch_once(&once, ^{
-                bng_ui_install();
-                BNGCoreStart();
-            });
-        };
-
-        [[NSNotificationCenter defaultCenter]
-            addObserverForName:UIApplicationDidBecomeActiveNotification
-                        object:nil
-                         queue:NSOperationQueue.mainQueue
-                    usingBlock:^(NSNotification *n) { go(); }];
-
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{ go(); });
-    });
+    @try {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[NSNotificationCenter defaultCenter]
+                addObserverForName:UIApplicationDidFinishLaunchingNotification
+                            object:nil
+                             queue:NSOperationQueue.mainQueue
+                        usingBlock:^(NSNotification *n) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{ bng_go(); });
+            }];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ bng_go(); });
+        });
+    } @catch (NSException *e) { }
 }
