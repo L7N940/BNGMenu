@@ -82,8 +82,47 @@ static void BNGPostFeatureChange(NSString *name, BOOL enabled) {
     [self showHome];
 }
 
+#pragma mark - Rotation
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return UIInterfaceOrientationMaskAll;
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+
+    CGRect bounds = self.view.bounds;
+
+    CGFloat width = MIN(420.0, MAX(260.0, bounds.size.width - 28.0));
+    CGFloat height = MIN(540.0, MAX(260.0, bounds.size.height - 48.0));
+
+    CGRect frame = self.panel.frame;
+
+    frame.size.width = width;
+    frame.size.height = height;
+
+    if (CGRectGetMaxX(frame) > bounds.size.width ||
+        CGRectGetMaxY(frame) > bounds.size.height ||
+        CGRectGetMinX(frame) < 0 ||
+        CGRectGetMinY(frame) < 0) {
+
+        frame.origin.x = (bounds.size.width - width) / 2.0;
+        frame.origin.y = (bounds.size.height - height) / 2.0;
+    }
+
+    self.panel.frame = frame;
+
+    self.header.frame = CGRectMake(0, 0, width, 58);
+
+    self.titleLabel.frame = CGRectMake(58, 0, width - 70, 58);
+
+    self.scrollView.frame = CGRectMake(0, 58, width, height - 58);
+
+    [self updateContentSize];
 
     [self clampPanelToVisibleArea];
 }
@@ -478,7 +517,31 @@ static void BNGPostFeatureChange(NSString *name, BOOL enabled) {
 
 @end
 
-#pragma mark - Overlay window
+#pragma mark - Touch passthrough window
+
+@interface BNGPassthroughWindow : UIWindow
+@end
+
+@implementation BNGPassthroughWindow
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+
+    UIView *hitView = [super hitTest:point withEvent:event];
+
+    // BNG controls remain interactive.
+    // Touches outside BNG controls pass through to the game.
+    if (hitView == self ||
+        hitView == self.rootViewController.view) {
+
+        return nil;
+    }
+
+    return hitView;
+}
+
+@end
+
+#pragma mark - Overlay window and floating button
 
 @interface BNGOverlay : NSObject
 
@@ -548,7 +611,7 @@ static void BNGPostFeatureChange(NSString *name, BOOL enabled) {
         return;
     }
 
-    self.window = [[UIWindow alloc]
+    self.window = [[BNGPassthroughWindow alloc]
         initWithWindowScene:scene];
 
     self.window.frame = scene.coordinateSpace.bounds;
