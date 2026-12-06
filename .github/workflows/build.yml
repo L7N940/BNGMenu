@@ -4,21 +4,29 @@ name: Build BNGMenu iOS dylib
 on:
   workflow_dispatch:
   push:
-    branches: [ main, master ]
+    branches:
+      - main
+      - master
 
 jobs:
   build:
     runs-on: macos-14
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Compile arm64 iOS dynamic library
+      - name: Setup build environment
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build iOS dylib
         shell: bash
         run: |
-          set -euo pipefail
+          set -e
 
-          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
 
           xcrun --sdk iphoneos clang \
             -arch arm64 \
@@ -34,11 +42,9 @@ jobs:
             -o BNGMenu.dylib
 
           file BNGMenu.dylib
-          xcrun --sdk iphoneos otool -hv BNGMenu.dylib
 
-      - name: Upload dylib
+      - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
           name: BNGMenu-dylib
           path: BNGMenu.dylib
-          if-no-files-found: error
