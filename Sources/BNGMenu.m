@@ -16,7 +16,7 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *BNGCatalogue(void) {
             @"Full Bright"
         ],
         @"World": @[
-            @"Time Scale", @"Freeze Time", @"Low Gravity", "High Gravity",
+            @"Time Scale", @"Freeze Time", @"Low Gravity", @"High Gravity",
             @"Weather Control", @"No Fog", @"No Shake", @"Camera FOV"
         ],
         @"Tools": @[
@@ -42,6 +42,8 @@ static NSMutableDictionary<NSString *, NSNumber *> *BNGStates(void) {
 }
 
 static void BNGPostFeatureChange(NSString *name, BOOL enabled) {
+    // Integration point for documented APIs in the developer's own game.
+    // No memory patching, private offsets, or third-party game hooks are used.
     [[NSNotificationCenter defaultCenter]
         postNotificationName:@"BNGMenuFeatureChanged"
                       object:nil
