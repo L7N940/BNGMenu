@@ -1,728 +1,361 @@
+#import "BNGCore.h"
 
-#import <UIKit/UIKit.h>
-#import <Foundation/Foundation.h>
+#define ACCENT [UIColor colorWithRed:0.30 green:0.95 blue:0.55 alpha:1.0]
 
-#pragma mark - Feature catalogue
-
-static NSDictionary<NSString *, NSArray<NSString *> *> *BNGCatalogue(void) {
-    return @{
-        @"Player": @[
-            @"God Mode", @"Fly", @"Fly Speed", @"No Clip", @"Invisible",
-            @"Speed Boost", @"Jump Boost", @"Infinite Stamina", @"Freeze Player"
-        ],
-        @"Visuals": @[
-            @"ESP Box", @"ESP Name", @"ESP Distance", @"ESP Health",
-            @"ESP Skeleton", @"ESP Line", @"Show FOV", @"Night Vision",
-            @"Full Bright"
-        ],
-        @"World": @[
-            @"Time Scale", @"Freeze Time", @"Low Gravity", @"High Gravity",
-            @"Weather Control", @"No Fog", @"No Shake", @"Camera FOV"
-        ],
-        @"Tools": @[
-            @"Auto Save", @"Quick Load", @"Quick Save", @"Show FPS",
-            @"Show Ping", @"Debug Overlay", @"Compact HUD", @"Hide HUD",
-            @"Reset Settings", @"Safe Mode"
-        ]
-    };
+static NSArray<NSString *> *BNGCats(void) {
+    return @[@"Combat", @"Movement", @"Visual", @"System"];
 }
 
-#pragma mark - Feature states
-
-static NSMutableDictionary<NSString *, NSNumber *> *BNGStates(void) {
-    static NSMutableDictionary *states;
-    static dispatch_once_t onceToken;
-
-    dispatch_once(&onceToken, ^{
-        states = [NSMutableDictionary dictionary];
-
-        for (NSString *category in BNGCatalogue()) {
-            for (NSString *feature in BNGCatalogue()[category]) {
-                states[feature] = @NO;
-            }
-        }
-    });
-
-    return states;
+static NSArray<NSString *> *BNGFeatures(NSString *cat) {
+    if ([cat isEqualToString:@"Combat"])
+        return @[@"God Mode", @"Infinite Ammo", @"No Recoil", @"No Spread"];
+    if ([cat isEqualToString:@"Movement"])
+        return @[@"Speed Hack", @"Infinite Build"];
+    if ([cat isEqualToString:@"Visual"])
+        return @[@"FOV Changer", @"ESP Boxes"];
+    return @[@"Speed x2", @"Speed x3", @"Speed x5", @"Reset"];
 }
 
-static void BNGPostFeatureChange(NSString *name, BOOL enabled) {
-    [[NSNotificationCenter defaultCenter]
-        postNotificationName:@"BNGMenuFeatureChanged"
-                      object:nil
-                    userInfo:@{
-                        @"feature": name,
-                        @"enabled": @(enabled)
-                    }];
+@interface BNGWindow : UIWindow @end
+@implementation BNGWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *v = [super hitTest:p withEvent:e];
+    if (v == self || v == self.rootViewController.view) return nil;
+    return v;
 }
-
-#pragma mark - Menu controller
-
-@interface BNGMenuController : UIViewController
-
-@property(nonatomic, strong) UIView *panel;
-@property(nonatomic, strong) UIView *header;
-@property(nonatomic, strong) UILabel *titleLabel;
-@property(nonatomic, strong) UIButton *backButton;
-@property(nonatomic, strong) UIScrollView *scrollView;
-@property(nonatomic, strong) UIStackView *contentStack;
-@property(nonatomic, copy) NSString *currentCategory;
-@property(nonatomic, assign) CGRect panelFrame;
-
 @end
 
-@implementation BNGMenuController
+@interface BNGMenuVC : UIViewController
+@property (nonatomic, strong) UIView *panel;
+@property (nonatomic, strong) UIButton *floating;
+@property (nonatomic, strong) UIView *espLayer;
+@property (nonatomic, strong) UILabel *status;
+@property (nonatomic, strong) UIStackView *content;
+@property (nonatomic, strong) NSMutableArray<UIButton *> *tabs;
+@property (nonatomic, copy) NSString *cat;
+@end
+
+@implementation BNGMenuVC
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-
     self.view.backgroundColor = UIColor.clearColor;
-
-    [self buildPanel];
-    [self showHome];
+    self.cat = @"Combat";
+    self.tabs = [NSMutableArray array];
+    [self build];
 }
 
-#pragma mark - Rotation
+- (void)build {
+    self.espLayer = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.espLayer.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.espLayer.userInteractionEnabled = NO;
+    [self.view addSubview:self.espLayer];
+    BNGEspAttach(self.espLayer);
 
-- (BOOL)shouldAutorotate {
-    return YES;
-}
-
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskAll;
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-
-    CGRect bounds = self.view.bounds;
-
-    CGFloat width = MIN(420.0, MAX(260.0, bounds.size.width - 28.0));
-    CGFloat height = MIN(540.0, MAX(260.0, bounds.size.height - 48.0));
-
-    CGRect frame = self.panel.frame;
-
-    frame.size.width = width;
-    frame.size.height = height;
-
-    if (CGRectGetMaxX(frame) > bounds.size.width ||
-        CGRectGetMaxY(frame) > bounds.size.height ||
-        CGRectGetMinX(frame) < 0 ||
-        CGRectGetMinY(frame) < 0) {
-
-        frame.origin.x = (bounds.size.width - width) / 2.0;
-        frame.origin.y = (bounds.size.height - height) / 2.0;
-    }
-
-    self.panel.frame = frame;
-
-    self.header.frame = CGRectMake(0, 0, width, 58);
-
-    self.titleLabel.frame = CGRectMake(58, 0, width - 70, 58);
-
-    self.scrollView.frame = CGRectMake(0, 58, width, height - 58);
-
-    [self updateContentSize];
-
-    [self clampPanelToVisibleArea];
-}
-
-#pragma mark - Build panel
-
-- (void)buildPanel {
-
-    CGRect bounds = self.view.bounds;
-
-    CGFloat width = MIN(340.0, MAX(280.0, bounds.size.width - 28.0));
-    CGFloat height = MIN(540.0, MAX(360.0, bounds.size.height - 48.0));
-
-    self.panelFrame = CGRectMake(
-        (bounds.size.width - width) / 2.0,
-        (bounds.size.height - height) / 2.0,
-        width,
-        height
-    );
-
-    self.panel = [[UIView alloc] initWithFrame:self.panelFrame];
-
-    self.panel.backgroundColor =
-        [UIColor colorWithRed:0.075
-                        green:0.085
-                         blue:0.12
-                        alpha:0.97];
-
-    self.panel.layer.cornerRadius = 18;
+    self.panel = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 470)];
+    self.panel.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:0.97];
+    self.panel.layer.cornerRadius = 16;
     self.panel.layer.borderWidth = 1;
-
-    self.panel.layer.borderColor =
-        [UIColor colorWithWhite:1 alpha:0.16].CGColor;
-
+    self.panel.layer.borderColor = [ACCENT colorWithAlphaComponent:0.55].CGColor;
     self.panel.clipsToBounds = YES;
-
     [self.view addSubview:self.panel];
 
-    self.header = [[UIView alloc]
-        initWithFrame:CGRectMake(0, 0, width, 58)];
+    UIView *header = [[UIView alloc] init];
+    header.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.panel addSubview:header];
 
-    self.header.backgroundColor =
-        [UIColor colorWithRed:0.12
-                        green:0.15
-                         blue:0.22
-                        alpha:1];
+    UILabel *title = [[UILabel alloc] init];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = @"BNG MENU";
+    title.textColor = ACCENT;
+    title.font = [UIFont monospacedSystemFontOfSize:15 weight:UIFontWeightBold];
+    [header addSubview:title];
 
-    [self.panel addSubview:self.header];
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [close setTitle:@"✕" forState:UIControlStateNormal];
+    close.tintColor = UIColor.whiteColor;
+    [close addTarget:self action:@selector(hidePanel) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:close];
 
-    UIPanGestureRecognizer *panelPan =
-        [[UIPanGestureRecognizer alloc]
-            initWithTarget:self
-                    action:@selector(movePanel:)];
+    UIScrollView *tabScroll = [[UIScrollView alloc] init];
+    tabScroll.translatesAutoresizingMaskIntoConstraints = NO;
+    tabScroll.showsHorizontalScrollIndicator = NO;
+    [self.panel addSubview:tabScroll];
 
-    panelPan.cancelsTouchesInView = NO;
+    UIStackView *tabRow = [[UIStackView alloc] init];
+    tabRow.translatesAutoresizingMaskIntoConstraints = NO;
+    tabRow.axis = UILayoutConstraintAxisHorizontal;
+    tabRow.spacing = 6;
+    [tabScroll addSubview:tabRow];
 
-    [self.header addGestureRecognizer:panelPan];
+    for (NSString *c in BNGCats()) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        [b setTitle:c forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        b.contentEdgeInsets = UIEdgeInsetsMake(5, 11, 5, 11);
+        b.layer.cornerRadius = 7;
+        b.clipsToBounds = YES;
+        [b addTarget:self action:@selector(tabTap:) forControlEvents:UIControlEventTouchUpInside];
+        [tabRow addArrangedSubview:b];
+        [self.tabs addObject:b];
+    }
 
-    self.backButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIScrollView *sc = [[UIScrollView alloc] init];
+    sc.translatesAutoresizingMaskIntoConstraints = NO;
+    sc.showsVerticalScrollIndicator = NO;
+    [self.panel addSubview:sc];
 
-    self.backButton.frame = CGRectMake(8, 8, 42, 42);
+    self.content = [[UIStackView alloc] init];
+    self.content.translatesAutoresizingMaskIntoConstraints = NO;
+    self.content.axis = UILayoutConstraintAxisVertical;
+    self.content.spacing = 6;
+    [sc addSubview:self.content];
 
-    [self.backButton setTitle:@"‹"
-                     forState:UIControlStateNormal];
-
-    self.backButton.titleLabel.font =
-        [UIFont systemFontOfSize:34
-                          weight:UIFontWeightSemibold];
-
-    [self.backButton setTitleColor:UIColor.whiteColor
-                          forState:UIControlStateNormal];
-
-    [self.backButton addTarget:self
-                        action:@selector(backHome)
-              forControlEvents:UIControlEventTouchUpInside];
-
-    self.backButton.hidden = YES;
-
-    [self.header addSubview:self.backButton];
-
-    self.titleLabel = [[UILabel alloc]
-        initWithFrame:CGRectMake(58, 0, width - 70, 58)];
-
-    self.titleLabel.text = @"BNG MENU";
-    self.titleLabel.textColor = UIColor.whiteColor;
-
-    self.titleLabel.font =
-        [UIFont systemFontOfSize:17
-                          weight:UIFontWeightBold];
-
-    [self.header addSubview:self.titleLabel];
-
-    self.scrollView = [[UIScrollView alloc]
-        initWithFrame:CGRectMake(0, 58, width, height - 58)];
-
-    self.scrollView.alwaysBounceVertical = YES;
-    self.scrollView.showsVerticalScrollIndicator = YES;
-
-    [self.panel addSubview:self.scrollView];
-
-    self.contentStack = [[UIStackView alloc]
-        initWithFrame:CGRectZero];
-
-    self.contentStack.translatesAutoresizingMaskIntoConstraints = NO;
-    self.contentStack.axis = UILayoutConstraintAxisVertical;
-    self.contentStack.spacing = 10;
-    self.contentStack.alignment = UIStackViewAlignmentFill;
-
-    [self.scrollView addSubview:self.contentStack];
+    self.status = [[UILabel alloc] init];
+    self.status.translatesAutoresizingMaskIntoConstraints = NO;
+    self.status.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    self.status.textColor = [UIColor colorWithWhite:1 alpha:0.45];
+    self.status.numberOfLines = 2;
+    self.status.userInteractionEnabled = YES;
+    [self.status addGestureRecognizer:[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(diagTap)]];
+    [self.panel addSubview:self.status];
 
     [NSLayoutConstraint activateConstraints:@[
-        [self.contentStack.leadingAnchor
-            constraintEqualToAnchor:self.scrollView.contentLayoutGuide.leadingAnchor
-            constant:12],
+        [self.panel.widthAnchor constraintEqualToConstant:300],
+        [self.panel.heightAnchor constraintEqualToConstant:470],
+        [self.panel.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [self.panel.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
 
-        [self.contentStack.trailingAnchor
-            constraintEqualToAnchor:self.scrollView.contentLayoutGuide.trailingAnchor
-            constant:-12],
+        [header.topAnchor constraintEqualToAnchor:self.panel.topAnchor constant:12],
+        [header.leadingAnchor constraintEqualToAnchor:self.panel.leadingAnchor constant:14],
+        [header.trailingAnchor constraintEqualToAnchor:self.panel.trailingAnchor constant:-14],
+        [header.heightAnchor constraintEqualToConstant:22],
+        [title.leadingAnchor constraintEqualToAnchor:header.leadingAnchor],
+        [title.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [close.trailingAnchor constraintEqualToAnchor:header.trailingAnchor],
+        [close.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
 
-        [self.contentStack.topAnchor
-            constraintEqualToAnchor:self.scrollView.contentLayoutGuide.topAnchor
-            constant:12],
+        [tabScroll.topAnchor constraintEqualToAnchor:header.bottomAnchor constant:10],
+        [tabScroll.leadingAnchor constraintEqualToAnchor:self.panel.leadingAnchor constant:14],
+        [tabScroll.trailingAnchor constraintEqualToAnchor:self.panel.trailingAnchor constant:-14],
+        [tabScroll.heightAnchor constraintEqualToConstant:32],
+        [tabRow.leadingAnchor constraintEqualToAnchor:tabScroll.contentLayoutGuide.leadingAnchor],
+        [tabRow.trailingAnchor constraintEqualToAnchor:tabScroll.contentLayoutGuide.trailingAnchor],
+        [tabRow.topAnchor constraintEqualToAnchor:tabScroll.contentLayoutGuide.topAnchor],
+        [tabRow.heightAnchor constraintEqualToAnchor:tabScroll.frameLayoutGuide.heightAnchor],
 
-        [self.contentStack.bottomAnchor
-            constraintEqualToAnchor:self.scrollView.contentLayoutGuide.bottomAnchor
-            constant:-12],
+        [sc.topAnchor constraintEqualToAnchor:tabScroll.bottomAnchor constant:10],
+        [sc.leadingAnchor constraintEqualToAnchor:self.panel.leadingAnchor constant:14],
+        [sc.trailingAnchor constraintEqualToAnchor:self.panel.trailingAnchor constant:-14],
+        [sc.bottomAnchor constraintEqualToAnchor:self.status.topAnchor constant:-8],
 
-        [self.contentStack.widthAnchor
-            constraintEqualToAnchor:self.scrollView.frameLayoutGuide.widthAnchor
-            constant:-24]
+        [self.content.leadingAnchor constraintEqualToAnchor:sc.contentLayoutGuide.leadingAnchor],
+        [self.content.trailingAnchor constraintEqualToAnchor:sc.contentLayoutGuide.trailingAnchor],
+        [self.content.topAnchor constraintEqualToAnchor:sc.contentLayoutGuide.topAnchor],
+        [self.content.bottomAnchor constraintEqualToAnchor:sc.contentLayoutGuide.bottomAnchor],
+        [self.content.widthAnchor constraintEqualToAnchor:sc.frameLayoutGuide.widthAnchor],
+
+        [self.status.leadingAnchor constraintEqualToAnchor:self.panel.leadingAnchor constant:14],
+        [self.status.trailingAnchor constraintEqualToAnchor:self.panel.trailingAnchor constant:-14],
+        [self.status.bottomAnchor constraintEqualToAnchor:self.panel.bottomAnchor constant:-12],
+        [self.status.heightAnchor constraintEqualToConstant:30]
     ]];
+
+    self.floating = [[UIButton alloc] initWithFrame:CGRectMake(16, 110, 54, 54)];
+    self.floating.backgroundColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.09 alpha:0.95];
+    self.floating.layer.cornerRadius = 27;
+    self.floating.layer.borderWidth = 1.5;
+    self.floating.layer.borderColor = ACCENT.CGColor;
+    [self.floating setTitle:@"BNG" forState:UIControlStateNormal];
+    [self.floating setTitleColor:ACCENT forState:UIControlStateNormal];
+    self.floating.titleLabel.font = [UIFont monospacedSystemFontOfSize:13 weight:UIFontWeightBold];
+    [self.floating addTarget:self action:@selector(showPanel) forControlEvents:UIControlEventTouchUpInside];
+    [self.floating addGestureRecognizer:[[UIPanGestureRecognizer alloc]
+        initWithTarget:self action:@selector(drag:)]];
+    [self.view addSubview:self.floating];
+
+    [self reload];
 }
 
-#pragma mark - Clear content
+- (void)drag:(UIPanGestureRecognizer *)g {
+    CGPoint t = [g translationInView:self.view];
+    CGPoint c = self.floating.center;
+    c.x += t.x;
+    c.y += t.y;
+    self.floating.center = c;
+    [g setTranslation:CGPointZero inView:self.view];
+}
 
-- (void)clearContent {
+- (void)tabTap:(UIButton *)b {
+    self.cat = b.currentTitle;
+    [self reload];
+}
 
-    for (UIView *view in self.contentStack.arrangedSubviews) {
-
-        [self.contentStack removeArrangedSubview:view];
-
-        [view removeFromSuperview];
+- (void)reload {
+    for (UIView *v in self.content.arrangedSubviews) {
+        [self.content removeArrangedSubview:v];
+        [v removeFromSuperview];
     }
-}
-
-#pragma mark - Category buttons
-
-- (void)addSectionButton:(NSString *)name
-                subtitle:(NSString *)subtitle {
-
-    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-
-    [[button.heightAnchor constraintEqualToConstant:66] setActive:YES];
-
-    button.backgroundColor =
-        [UIColor colorWithWhite:1 alpha:0.075];
-
-    button.layer.cornerRadius = 12;
-
-    button.contentHorizontalAlignment =
-        UIControlContentHorizontalAlignmentLeft;
-
-    button.contentEdgeInsets = UIEdgeInsetsMake(0, 14, 0, 0);
-
-    [button setTitle:
-        [NSString stringWithFormat:@"%@     ›", name]
-            forState:UIControlStateNormal];
-
-    [button setTitleColor:UIColor.whiteColor
-                 forState:UIControlStateNormal];
-
-    button.titleLabel.font =
-        [UIFont systemFontOfSize:16
-                          weight:UIFontWeightSemibold];
-
-    button.accessibilityHint = subtitle;
-
-    [button addTarget:self
-               action:@selector(openCategoryFromButton:)
-     forControlEvents:UIControlEventTouchUpInside];
-
-    button.accessibilityIdentifier = name;
-
-    [self.contentStack addArrangedSubview:button];
-}
-
-#pragma mark - Home screen
-
-- (void)showHome {
-
-    self.currentCategory = nil;
-
-    self.titleLabel.text = @"BNG MENU";
-
-    self.backButton.hidden = YES;
-
-    [self clearContent];
-
-    UILabel *hint = [[UILabel alloc] init];
-
-    hint.text = @"Choose a section";
-
-    hint.textColor =
-        [UIColor colorWithWhite:1 alpha:0.65];
-
-    hint.font =
-        [UIFont systemFontOfSize:13
-                          weight:UIFontWeightMedium];
-
-    [self.contentStack addArrangedSubview:hint];
-
-    for (NSString *category in @[
-        @"Player",
-        @"Visuals",
-        @"World",
-        @"Tools"
-    ]) {
-
-        [self addSectionButton:category subtitle:nil];
+    for (UIButton *b in self.tabs) {
+        BOOL on = [b.currentTitle isEqualToString:self.cat];
+        b.backgroundColor = on ? [ACCENT colorWithAlphaComponent:0.20]
+                               : [UIColor colorWithWhite:1 alpha:0.06];
+        [b setTitleColor:(on ? ACCENT : [UIColor colorWithWhite:1 alpha:0.65])
+                forState:UIControlStateNormal];
     }
-
-    UILabel *count = [[UILabel alloc] init];
-
-    count.text = @"36 switches • UI state scaffold";
-
-    count.textColor =
-        [UIColor colorWithWhite:1 alpha:0.45];
-
-    count.font = [UIFont systemFontOfSize:11];
-
-    count.textAlignment = NSTextAlignmentCenter;
-
-    [self.contentStack addArrangedSubview:count];
-
-    [self updateContentSize];
+    for (NSString *f in BNGFeatures(self.cat)) [self addRow:f];
+    self.status.text = [NSString stringWithFormat:@"hooks %d/%d  •  tap للتشخيص",
+                        BNGDiagOK(), BNGDiagTotal()];
 }
 
-#pragma mark - Open category
-
-- (void)openCategoryFromButton:(UIButton *)sender {
-
-    [self showCategory:sender.accessibilityIdentifier];
+- (BOOL)isOn:(NSString *)f {
+    if ([f isEqualToString:@"God Mode"])      return gGod;
+    if ([f isEqualToString:@"Infinite Ammo"]) return gInfAmmo;
+    if ([f isEqualToString:@"No Recoil"])     return gNoRecoil;
+    if ([f isEqualToString:@"No Spread"])     return gNoSpread;
+    if ([f isEqualToString:@"Speed Hack"])    return gSpeedOn;
+    if ([f isEqualToString:@"Infinite Build"])return gInfBuild;
+    if ([f isEqualToString:@"FOV Changer"])   return gFovOn;
+    if ([f isEqualToString:@"ESP Boxes"])     return gEspOn;
+    return NO;
 }
 
-- (void)showCategory:(NSString *)category {
+- (void)setOn:(BOOL)on for:(NSString *)f {
+    if ([f isEqualToString:@"God Mode"])       gGod = on;
+    else if ([f isEqualToString:@"Infinite Ammo"])  gInfAmmo = on;
+    else if ([f isEqualToString:@"No Recoil"])      gNoRecoil = on;
+    else if ([f isEqualToString:@"No Spread"])      gNoSpread = on;
+    else if ([f isEqualToString:@"Speed Hack"])     gSpeedOn = on;
+    else if ([f isEqualToString:@"Infinite Build"]) gInfBuild = on;
+    else if ([f isEqualToString:@"FOV Changer"])    gFovOn = on;
+    else if ([f isEqualToString:@"ESP Boxes"])      gEspOn = on;
+}
 
-    self.currentCategory = category;
+- (void)addRow:(NSString *)feature {
+    BOOL isAction = [feature hasPrefix:@"Speed x"] || [feature isEqualToString:@"Reset"];
 
-    self.titleLabel.text = category;
+    UIView *row = [[UIView alloc] init];
+    row.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+    row.layer.cornerRadius = 9;
+    row.clipsToBounds = YES;
+    [[row.heightAnchor constraintEqualToConstant:46] setActive:YES];
 
-    self.backButton.hidden = NO;
+    UIStackView *inner = [[UIStackView alloc] init];
+    inner.translatesAutoresizingMaskIntoConstraints = NO;
+    inner.axis = UILayoutConstraintAxisHorizontal;
+    inner.alignment = UIStackViewAlignmentCenter;
+    [row addSubview:inner];
+    [NSLayoutConstraint activateConstraints:@[
+        [inner.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:12],
+        [inner.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
+        [inner.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+    ]];
 
-    [self clearContent];
+    UILabel *label = [[UILabel alloc] init];
+    label.text = feature;
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
 
-    for (NSString *feature in BNGCatalogue()[category]) {
+    UIView *spacer = [[UIView alloc] init];
+    [spacer setContentHuggingPriority:1 forAxis:UILayoutConstraintAxisHorizontal];
 
-        UIStackView *row = [[UIStackView alloc] init];
+    [inner addArrangedSubview:label];
+    [inner addArrangedSubview:spacer];
 
-        row.axis = UILayoutConstraintAxisHorizontal;
-        row.alignment = UIStackViewAlignmentCenter;
-        row.spacing = 8;
-
-        row.layoutMargins = UIEdgeInsetsMake(8, 12, 8, 12);
-
-        row.layoutMarginsRelativeArrangement = YES;
-
-        row.backgroundColor =
-            [UIColor colorWithWhite:1 alpha:0.065];
-
-        row.layer.cornerRadius = 10;
-
-        [[row.heightAnchor constraintEqualToConstant:48] setActive:YES];
-
-        UILabel *label = [[UILabel alloc] init];
-
-        label.text = feature;
-
-        label.textColor = UIColor.whiteColor;
-
-        label.font =
-            [UIFont systemFontOfSize:14
-                              weight:UIFontWeightMedium];
-
-        UISwitch *toggle = [[UISwitch alloc] init];
-
-        toggle.on = [BNGStates()[feature] boolValue];
-
-        toggle.transform =
-            CGAffineTransformMakeScale(0.88, 0.88);
-
-        toggle.accessibilityIdentifier = feature;
-
-        [toggle addTarget:self
-                   action:@selector(toggleChanged:)
-         forControlEvents:UIControlEventValueChanged];
-
-        [row addArrangedSubview:label];
-
-        [row addArrangedSubview:toggle];
-
-        [self.contentStack addArrangedSubview:row];
+    if (isAction) {
+        UIButton *go = [UIButton buttonWithType:UIButtonTypeSystem];
+        [go setTitle:@"apply" forState:UIControlStateNormal];
+        go.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        go.tintColor = ACCENT;
+        go.tag = [BNGFeatures(self.cat) indexOfObject:feature];
+        [go addTarget:self action:@selector(actionTap:) forControlEvents:UIControlEventTouchUpInside];
+        [inner addArrangedSubview:go];
+    } else {
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = [self isOn:feature];
+        sw.transform = CGAffineTransformMakeScale(0.85, 0.85);
+        sw.accessibilityLabel = feature;
+        [sw addTarget:self action:@selector(toggle:) forControlEvents:UIControlEventValueChanged];
+        [inner addArrangedSubview:sw];
     }
 
-    [self updateContentSize];
-
-    [self.scrollView setContentOffset:CGPointZero
-                             animated:NO];
+    [self.content addArrangedSubview:row];
 }
 
-#pragma mark - Switch events
-
-- (void)toggleChanged:(UISwitch *)sender {
-
-    NSString *feature = sender.accessibilityIdentifier;
-
-    BNGStates()[feature] = @(sender.isOn);
-
-    BNGPostFeatureChange(feature, sender.isOn);
+- (void)toggle:(UISwitch *)s {
+    [self setOn:s.isOn for:s.accessibilityLabel];
+    BNGApplySpeed();
+    BNGApplyFov();
 }
 
-#pragma mark - Back button
+- (void)actionTap:(UIButton *)b {
+    NSArray<NSString *> *f = BNGFeatures(self.cat);
+    NSString *t = (b.tag >= 0 && b.tag < (NSInteger)f.count) ? f[(NSUInteger)b.tag] : @"";
 
-- (void)backHome {
+    if ([t isEqualToString:@"Speed x2"])      { gSpeed = 2.0f; gSpeedOn = YES; }
+    else if ([t isEqualToString:@"Speed x3"]) { gSpeed = 3.0f; gSpeedOn = YES; }
+    else if ([t isEqualToString:@"Speed x5"]) { gSpeed = 5.0f; gSpeedOn = YES; }
+    else                                      { gSpeed = 1.0f; gSpeedOn = NO;  }
 
-    [self showHome];
+    BNGApplySpeed();
+    [self reload];
 }
 
-#pragma mark - Scroll content
-
-- (void)updateContentSize {
-
-    [self.contentStack layoutIfNeeded];
-
-    CGFloat contentHeight = self.contentStack.bounds.size.height;
-
-    self.scrollView.contentSize = CGSizeMake(
-        self.scrollView.bounds.size.width,
-        contentHeight + 24
-    );
+- (void)diagTap {
+    UIAlertController *a = [UIAlertController
+        alertControllerWithTitle:@"Diagnostics"
+                         message:BNGDiagReport()
+                  preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"OK"
+                                          style:UIAlertActionStyleCancel
+                                        handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
-#pragma mark - Move panel
-
-- (void)movePanel:(UIPanGestureRecognizer *)gesture {
-
-    CGPoint delta = [gesture translationInView:self.view];
-
-    CGRect frame = self.panel.frame;
-
-    frame.origin.x += delta.x;
-    frame.origin.y += delta.y;
-
-    self.panel.frame = frame;
-
-    [gesture setTranslation:CGPointZero
-                   inView:self.view];
-
-    if (gesture.state == UIGestureRecognizerStateChanged ||
-        gesture.state == UIGestureRecognizerStateEnded) {
-
-        [self clampPanelToVisibleArea];
-    }
-}
-
-#pragma mark - Clamp panel
-
-- (void)clampPanelToVisibleArea {
-
-    CGRect safe = self.view.safeAreaLayoutGuide.layoutFrame;
-
-    if (CGRectIsEmpty(safe)) {
-        safe = self.view.bounds;
-    }
-
-    CGRect f = self.panel.frame;
-
-    CGFloat maxX = CGRectGetMaxX(safe) - f.size.width;
-    CGFloat maxY = CGRectGetMaxY(safe) - f.size.height;
-
-    f.origin.x = MIN(
-        MAX(f.origin.x, CGRectGetMinX(safe)),
-        MAX(CGRectGetMinX(safe), maxX)
-    );
-
-    f.origin.y = MIN(
-        MAX(f.origin.y, CGRectGetMinY(safe)),
-        MAX(CGRectGetMinY(safe), maxY)
-    );
-
-    self.panel.frame = f;
-}
+- (void)showPanel { self.panel.hidden = NO; }
+- (void)hidePanel { self.panel.hidden = YES; }
 
 @end
 
-#pragma mark - Touch passthrough window
+/* ---------------- bootstrap ---------------- */
 
-@interface BNGPassthroughWindow : UIWindow
-@end
+static BNGWindow *gWin;
+static BNGMenuVC *gVC;
 
-@implementation BNGPassthroughWindow
-
-- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-
-    UIView *hitView = [super hitTest:point withEvent:event];
-
-    // BNG controls remain interactive.
-    // Touches outside BNG controls pass through to the game.
-    if (hitView == self ||
-        hitView == self.rootViewController.view) {
-
-        return nil;
-    }
-
-    return hitView;
+static void bng_ui_install(void) {
+    @try {
+        if (gWin) return;
+        gWin = [[BNGWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        gWin.windowLevel = UIWindowLevelAlert + 1;
+        gWin.backgroundColor = UIColor.clearColor;
+        gVC = [[BNGMenuVC alloc] init];
+        gWin.rootViewController = gVC;
+        gWin.hidden = NO;
+        [gWin makeKeyAndVisible];
+    } @catch (NSException *e) { }
 }
-
-@end
-
-#pragma mark - Overlay window and floating button
-
-@interface BNGOverlay : NSObject
-
-@property(nonatomic, strong) UIWindow *window;
-@property(nonatomic, strong) UIButton *floatingButton;
-@property(nonatomic, assign) BOOL panelVisible;
-
-+ (instancetype)shared;
-
-- (void)install;
-
-@end
-
-@implementation BNGOverlay
-
-#pragma mark - Singleton
-
-+ (instancetype)shared {
-
-    static BNGOverlay *instance;
-
-    static dispatch_once_t onceToken;
-
-    dispatch_once(&onceToken, ^{
-        instance = [BNGOverlay new];
-    });
-
-    return instance;
-}
-
-#pragma mark - Active scene
-
-- (UIWindowScene *)activeScene {
-
-    for (UIScene *scene in
-         UIApplication.sharedApplication.connectedScenes) {
-
-        if (scene.activationState ==
-                UISceneActivationStateForegroundActive &&
-            [scene isKindOfClass:UIWindowScene.class]) {
-
-            return (UIWindowScene *)scene;
-        }
-    }
-
-    return nil;
-}
-
-#pragma mark - Install overlay
-
-- (void)install {
-
-    if (self.window) return;
-
-    UIWindowScene *scene = [self activeScene];
-
-    if (!scene) {
-
-        dispatch_after(
-            dispatch_time(DISPATCH_TIME_NOW,
-                          (int64_t)(0.5 * NSEC_PER_SEC)),
-            dispatch_get_main_queue(), ^{
-                [self install];
-            }
-        );
-
-        return;
-    }
-
-    self.window = [[BNGPassthroughWindow alloc]
-        initWithWindowScene:scene];
-
-    self.window.frame = scene.coordinateSpace.bounds;
-
-    self.window.windowLevel = UIWindowLevelAlert + 1;
-
-    self.window.backgroundColor = UIColor.clearColor;
-
-    self.window.rootViewController = [BNGMenuController new];
-
-    self.window.hidden = NO;
-
-    self.window.rootViewController.view.hidden = YES;
-
-    self.floatingButton =
-        [UIButton buttonWithType:UIButtonTypeCustom];
-
-    self.floatingButton.frame =
-        CGRectMake(18, 150, 58, 58);
-
-    self.floatingButton.backgroundColor =
-        [UIColor colorWithRed:0.18
-                        green:0.48
-                         blue:0.95
-                        alpha:0.96];
-
-    self.floatingButton.layer.cornerRadius = 29;
-
-    self.floatingButton.layer.borderWidth = 1;
-
-    self.floatingButton.layer.borderColor =
-        [UIColor colorWithWhite:1 alpha:0.8].CGColor;
-
-    [self.floatingButton setTitle:@"BNG"
-                         forState:UIControlStateNormal];
-
-    self.floatingButton.titleLabel.font =
-        [UIFont systemFontOfSize:13
-                          weight:UIFontWeightBold];
-
-    [self.window addSubview:self.floatingButton];
-
-    UIPanGestureRecognizer *drag =
-        [[UIPanGestureRecognizer alloc]
-            initWithTarget:self
-                    action:@selector(dragFloating:)];
-
-    drag.cancelsTouchesInView = NO;
-
-    [self.floatingButton addGestureRecognizer:drag];
-
-    [self.floatingButton addTarget:self
-                            action:@selector(togglePanel)
-                  forControlEvents:UIControlEventTouchUpInside];
-}
-
-#pragma mark - Toggle menu
-
-- (void)togglePanel {
-
-    self.panelVisible = !self.panelVisible;
-
-    self.window.rootViewController.view.hidden =
-        !self.panelVisible;
-}
-
-#pragma mark - Drag floating button
-
-- (void)dragFloating:(UIPanGestureRecognizer *)gesture {
-
-    CGPoint delta = [gesture translationInView:self.window];
-
-    CGRect f = self.floatingButton.frame;
-
-    f.origin.x += delta.x;
-    f.origin.y += delta.y;
-
-    CGSize size = self.window.bounds.size;
-
-    CGFloat inset = 8;
-
-    f.origin.x = MIN(
-        MAX(f.origin.x, inset),
-        MAX(inset, size.width - f.size.width - inset)
-    );
-
-    f.origin.y = MIN(
-        MAX(f.origin.y, inset),
-        MAX(inset, size.height - f.size.height - inset)
-    );
-
-    self.floatingButton.frame = f;
-
-    [gesture setTranslation:CGPointZero
-                   inView:self.window];
-}
-
-@end
-
-#pragma mark - Constructor
 
 __attribute__((constructor))
-static void BNGMenuLoad(void) {
+static void bng_entry(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        static dispatch_once_t once;
 
-    @autoreleasepool {
+        void (^go)(void) = ^{
+            dispatch_once(&once, ^{
+                bng_ui_install();
+                BNGCoreStart();
+            });
+        };
 
-        dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter]
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(NSNotification *n) { go(); }];
 
-            [[BNGOverlay shared] install];
-
-            NSLog(@"[BNGMenu] Overlay initialized");
-        });
-    }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ go(); });
+    });
 }
